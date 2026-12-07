@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   HISTORY_DEFAULT_LIMIT,
   HISTORY_MAX_LIMIT,
+  SERIES_MAX_DAYS,
   parseTimestamp,
   validateHistoryQuery,
+  validateSeriesQuery,
   validateTelemetryInput,
 } from "../src/telemetry/validate.js";
 
@@ -173,5 +175,45 @@ describe("validateHistoryQuery", () => {
       fields(validateHistoryQuery({ from: "2026-10-02T00:00:00Z", to: "2026-10-01T00:00:00Z" })),
       ["from"],
     );
+  });
+});
+
+describe("validateSeriesQuery", () => {
+  const FROM = "2026-11-10T00:00:00+07:00";
+  const TO = "2026-11-17T00:00:00+07:00";
+
+  test("accepts a range with each bucket width", () => {
+    assert.deepEqual(validateSeriesQuery({ from: FROM, to: TO, bucket: "1h" }).value, {
+      from: new Date("2026-11-09T17:00:00Z"),
+      to: new Date("2026-11-16T17:00:00Z"),
+      bucket: "1h",
+      bucketSeconds: 3600,
+    });
+    assert.equal(validateSeriesQuery({ from: FROM, to: TO, bucket: "15m" }).value.bucketSeconds, 900);
+  });
+
+  test("requires from, to and bucket", () => {
+    assert.deepEqual(fields(validateSeriesQuery({})), ["from", "to", "bucket"]);
+  });
+
+  test("rejects an unknown bucket, a repeated or unsupported parameter", () => {
+    assert.deepEqual(fields(validateSeriesQuery({ from: FROM, to: TO, bucket: "5m" })), ["bucket"]);
+    assert.deepEqual(fields(validateSeriesQuery({ from: FROM, to: TO, bucket: ["1h", "1h"] })), ["bucket"]);
+    assert.deepEqual(fields(validateSeriesQuery({ from: FROM, to: TO, bucket: "1h", limit: "5" })), ["limit"]);
+    assert.deepEqual(fields(validateSeriesQuery({ from: FROM, to: TO, bucket: "toString" })), ["bucket"]);
+  });
+
+  test("rejects invalid timestamps and an empty or reversed range", () => {
+    assert.deepEqual(fields(validateSeriesQuery({ from: "2026-11-10", to: TO, bucket: "1h" })), ["from"]);
+    assert.deepEqual(fields(validateSeriesQuery({ from: TO, to: TO, bucket: "1h" })), ["from"]);
+    assert.deepEqual(fields(validateSeriesQuery({ from: TO, to: FROM, bucket: "1h" })), ["from"]);
+  });
+
+  test(`accepts exactly ${SERIES_MAX_DAYS} days and rejects one millisecond more`, () => {
+    const from = "2026-10-01T00:00:00.000Z";
+    assert.equal(fields(validateSeriesQuery({ from, to: "2026-11-01T00:00:00.000Z", bucket: "15m" })).length, 0);
+    assert.deepEqual(fields(validateSeriesQuery({ from, to: "2026-11-01T00:00:00.001Z", bucket: "15m" })), [
+      "to",
+    ]);
   });
 });

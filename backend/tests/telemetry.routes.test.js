@@ -29,6 +29,15 @@ const VALID = { nodeCode: "node-01", rawRegisters: [1, 2, 3, 4, 5, 6, 7], batter
 
 const NODE = { code: "node-01", lastReceivedAt: "2026-10-20T05:12:30.000Z" };
 
+const POINT = {
+  bucketStart: "2026-10-20T05:00:00.000Z",
+  count: 2,
+  failed: 1,
+  avg: [512.5, 268, 1200, 65, 30, 12, 45],
+  min: [512, 268, 1200, 65, 30, 12, 45],
+  max: [513, 268, 1200, 65, 30, 12, 45],
+};
+
 // Authentication itself is tested in auth.routes.test.js. Here every request carries a valid
 // credential, so these tests check the same behaviour as before authentication existed.
 const SECRET = "test-secret-that-is-at-least-32-chars";
@@ -53,6 +62,7 @@ function freshState() {
     listResult: { access: "granted", records: [RECORD] },
     nodesResult: [NODE],
     nodeResult: { access: "granted", node: NODE },
+    seriesResult: { access: "granted", points: [POINT] },
     error: null,
   };
 }
@@ -80,6 +90,11 @@ function fakeStore() {
       this.calls.push(["getNode", nodeCode, user]);
       if (this.error) throw this.error;
       return this.nodeResult;
+    },
+    async listSeries(nodeCode, options, user) {
+      this.calls.push(["listSeries", nodeCode, options, user]);
+      if (this.error) throw this.error;
+      return this.seriesResult;
     },
   };
 }
@@ -246,6 +261,60 @@ describe("telemetry routes", () => {
   test("GET with a node code that cannot exist is a 404 without a database call", async () => {
     const res = await get(baseUrl, "/api/v1/nodes/bad%20code/telemetry");
     assert.equal(res.status, 404);
+    assert.equal(store.calls.length, 0);
+  });
+
+  test("GET series returns the buckets with the parsed range", async () => {
+    const res = await get(
+      baseUrl,
+      "/api/v1/nodes/node-01/telemetry/series?from=2026-10-20T12:00:00%2B07:00&to=2026-10-20T13:00:00%2B07:00&bucket=1h",
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      data: {
+        nodeCode: "node-01",
+        from: "2026-10-20T05:00:00.000Z",
+        to: "2026-10-20T06:00:00.000Z",
+        bucket: "1h",
+        bucketSeconds: 3600,
+        points: [POINT],
+      },
+    });
+    const [[name, nodeCode, options, user]] = store.calls;
+    assert.equal(name, "listSeries");
+    assert.equal(nodeCode, "node-01");
+    assert.equal(options.bucketSeconds, 3600);
+    assert.equal(options.from.toISOString(), "2026-10-20T05:00:00.000Z");
+    assert.deepEqual(user, ADMIN);
+  });
+
+  test("GET series without bucket is a 422 without a database call", async () => {
+    const res = await get(
+      baseUrl,
+      "/api/v1/nodes/node-01/telemetry/series?from=2026-10-20T00:00:00Z&to=2026-10-21T00:00:00Z",
+    );
+    assert.equal(res.status, 422);
+    const { error } = await res.json();
+    assert.equal(error.code, "validation_failed");
+    assert.deepEqual(error.details.map((d) => d.field), ["bucket"]);
+    assert.equal(store.calls.length, 0);
+  });
+
+  test("GET series for a node the caller may not read is a 403", async () => {
+    store.seriesResult = { access: "denied" };
+    const res = await get(
+      baseUrl,
+      "/api/v1/nodes/node-02/telemetry/series?from=2026-10-20T00:00:00Z&to=2026-10-21T00:00:00Z&bucket=15m",
+    );
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error.code, "forbidden");
+  });
+
+  test("GET series without a token is a 401", async () => {
+    const res = await fetch(
+      `${baseUrl}/api/v1/nodes/node-01/telemetry/series?from=2026-10-20T00:00:00Z&to=2026-10-21T00:00:00Z&bucket=1h`,
+    );
+    assert.equal(res.status, 401);
     assert.equal(store.calls.length, 0);
   });
 

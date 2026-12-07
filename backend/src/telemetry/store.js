@@ -59,6 +59,72 @@ const LIST_RECORDS = `
   ORDER BY received_at DESC, id DESC
   LIMIT $4`;
 
+// GET /nodes/:nodeCode/telemetry/series (07 OD-22). One row per bucket from the bucket that
+// holds `from` up to the one that holds the last instant before `to`, including empty buckets, so
+// a gap in the data is a gap in the chart. Buckets start at whole multiples of the width since the
+// Unix epoch; WIB is UTC+7, so 15-minute and 1-hour buckets also start on WIB quarter hours.
+//
+// A failed read (r1, r2 and r4 all 0) is counted in `failed` and left out of every aggregate.
+// This mirrors isSensorReadFailure in shared/src/registers.ts (07 OD-18); the backend does not
+// import shared/ (07 OD-19). r2 is read as int16 (07 OD-20), so it is aggregated signed; the
+// other registers stay uint16. Values are register units, not converted.
+const SERIES_VALUES = [
+  "t.r1",
+  "CASE WHEN t.r2 >= 32768 THEN t.r2 - 65536 ELSE t.r2 END",
+  "t.r3",
+  "t.r4",
+  "t.r5",
+  "t.r6",
+  "t.r7",
+];
+const REGISTER_NUMBERS = SERIES_VALUES.map((_, i) => i + 1);
+const BUCKET_OF = (column) =>
+  `to_timestamp(floor(extract(epoch FROM ${column}) / $4::integer) * $4::integer)`;
+
+const LIST_SERIES = `
+  WITH buckets AS (
+    SELECT generate_series(
+      ${BUCKET_OF("$2::timestamptz")},
+      $3::timestamptz - interval '1 microsecond',
+      make_interval(secs => $4::integer)) AS bucket_start
+  ),
+  readings AS (
+    SELECT ${BUCKET_OF("t.received_at")} AS bucket_start,
+      (t.r1 = 0 AND t.r2 = 0 AND t.r4 = 0) AS failed,
+      ${SERIES_VALUES.map((expr, i) => `${expr} AS v${i + 1}`).join(", ")}
+    FROM telemetry_records t
+    WHERE t.node_id = $1
+      AND ${canReadNode({ nodeId: "t.node_id", role: "$5", userId: "$6" })}
+      AND t.received_at >= $2::timestamptz
+      AND t.received_at < $3::timestamptz
+  )
+  SELECT b.bucket_start,
+    (count(r.v1) FILTER (WHERE NOT r.failed))::integer AS count,
+    (count(r.v1) FILTER (WHERE r.failed))::integer AS failed,
+    ${REGISTER_NUMBERS.map(
+      (n) => `(avg(r.v${n}) FILTER (WHERE NOT r.failed))::double precision AS avg${n},
+    min(r.v${n}) FILTER (WHERE NOT r.failed) AS min${n},
+    max(r.v${n}) FILTER (WHERE NOT r.failed) AS max${n}`,
+    ).join(", ")}
+  FROM buckets b
+  LEFT JOIN readings r ON r.bucket_start = b.bucket_start
+  GROUP BY b.bucket_start
+  ORDER BY b.bucket_start`;
+
+// avg, min and max are arrays of seven register values, or null when the bucket holds no reading.
+function toPoint(row) {
+  const values = (prefix) =>
+    row.count > 0 ? REGISTER_NUMBERS.map((n) => row[`${prefix}${n}`]) : null;
+  return {
+    bucketStart: row.bucket_start.toISOString(),
+    count: row.count,
+    failed: row.failed,
+    avg: values("avg"),
+    min: values("min"),
+    max: values("max"),
+  };
+}
+
 // lastReceivedAt comes from the (node_id, received_at) index: one index lookup per node.
 const NODE_COLUMNS = `
   n.code,
@@ -173,6 +239,22 @@ export function createTelemetryStore(db) {
       if (access !== ACCESS.GRANTED) return { access };
       const { rows } = await query(LIST_RECORDS, [nodeId, from, to, limit, user.role, user.id]);
       return { access, records: rows.map((row) => toRecord(row, nodeCode)) };
+    },
+
+    // Returns { access, points }: the node's readings per bucket, oldest first, when access is
+    // granted. See LIST_SERIES.
+    async listSeries(nodeCode, { from, to, bucketSeconds }, user) {
+      const { access, nodeId } = await findNodeAccess(query, nodeCode, user);
+      if (access !== ACCESS.GRANTED) return { access };
+      const { rows } = await query(LIST_SERIES, [
+        nodeId,
+        from,
+        to,
+        bucketSeconds,
+        user.role,
+        user.id,
+      ]);
+      return { access, points: rows.map(toPoint) };
     },
   };
 }

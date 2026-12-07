@@ -195,4 +195,109 @@ describe("telemetry store against PostgreSQL", () => {
         await client.query("ROLLBACK TO SAVEPOINT bad_seq");
       }
     }));
+  describe("series", () => {
+    // Inserted with an explicit received_at, so the buckets do not depend on the clock.
+    async function insertAt(nodeCode, receivedAt, registers) {
+      await client.query(
+        `INSERT INTO telemetry_records (node_id, received_at, r1, r2, r3, r4, r5, r6, r7)
+         SELECT id, $2::timestamptz, $3, $4, $5, $6, $7, $8, $9 FROM nodes WHERE code = $1`,
+        [nodeCode, receivedAt, ...registers],
+      );
+    }
+
+    const RANGE = {
+      from: new Date("2026-11-10T05:00:00Z"),
+      to: new Date("2026-11-10T06:00:00Z"),
+      bucketSeconds: 900,
+    };
+
+    test("returns every bucket of the range, with avg, min and max per register", { skip }, () =>
+      inRollback(async (store) => {
+        await client.query("INSERT INTO nodes (code) VALUES ('itest-series')");
+        await insertAt("itest-series", "2026-11-10T05:01:00Z", [500, 260, 1000, 60, 10, 20, 30]);
+        await insertAt("itest-series", "2026-11-10T05:14:59.999Z", [510, 270, 1100, 70, 20, 30, 40]);
+        await insertAt("itest-series", "2026-11-10T05:46:00Z", [520, 280, 1200, 65, 30, 40, 50]);
+        // Outside [from, to): not counted.
+        await insertAt("itest-series", "2026-11-10T04:59:59Z", [1, 1, 1, 1, 1, 1, 1]);
+        await insertAt("itest-series", "2026-11-10T06:00:00Z", [1, 1, 1, 1, 1, 1, 1]);
+
+        const { access, points } = await store.listSeries("itest-series", RANGE, ADMIN);
+        assert.equal(access, "granted");
+        assert.deepEqual(
+          points.map((p) => [p.bucketStart, p.count]),
+          [
+            ["2026-11-10T05:00:00.000Z", 2],
+            ["2026-11-10T05:15:00.000Z", 0],
+            ["2026-11-10T05:30:00.000Z", 0],
+            ["2026-11-10T05:45:00.000Z", 1],
+          ],
+        );
+        assert.deepEqual(points[0].avg, [505, 265, 1050, 65, 15, 25, 35]);
+        assert.deepEqual(points[0].min, [500, 260, 1000, 60, 10, 20, 30]);
+        assert.deepEqual(points[0].max, [510, 270, 1100, 70, 20, 30, 40]);
+        assert.deepEqual(points[1], {
+          bucketStart: "2026-11-10T05:15:00.000Z",
+          count: 0,
+          failed: 0,
+          avg: null,
+          min: null,
+          max: null,
+        });
+      }));
+
+    test("a range that does not start on a bucket boundary starts at the bucket holding from", { skip }, () =>
+      inRollback(async (store) => {
+        await client.query("INSERT INTO nodes (code) VALUES ('itest-series')");
+        const { points } = await store.listSeries(
+          "itest-series",
+          { from: new Date("2026-11-10T05:20:00Z"), to: new Date("2026-11-10T06:20:00Z"), bucketSeconds: 3600 },
+          ADMIN,
+        );
+        assert.deepEqual(
+          points.map((p) => p.bucketStart),
+          ["2026-11-10T05:00:00.000Z", "2026-11-10T06:00:00.000Z"],
+        );
+      }));
+
+    test("failed reads are counted but left out of every aggregate", { skip }, () =>
+      inRollback(async (store) => {
+        await client.query("INSERT INTO nodes (code) VALUES ('itest-series')");
+        await insertAt("itest-series", "2026-11-10T05:01:00Z", [0, 0, 26, 0, 0, 1, 4]);
+        await insertAt("itest-series", "2026-11-10T05:02:00Z", [500, 260, 1000, 60, 10, 20, 30]);
+        await insertAt("itest-series", "2026-11-10T05:16:00Z", [0, 0, 40, 0, 1, 2, 7]);
+        // Only one of R1, R2, R4 is zero: a reading, not a failure.
+        await insertAt("itest-series", "2026-11-10T05:31:00Z", [0, 250, 900, 55, 5, 6, 7]);
+
+        const { points } = await store.listSeries("itest-series", RANGE, ADMIN);
+        assert.deepEqual(
+          points.map((p) => [p.count, p.failed]),
+          [
+            [1, 1],
+            [0, 1],
+            [1, 0],
+            [0, 0],
+          ],
+        );
+        assert.deepEqual(points[0].avg, [500, 260, 1000, 60, 10, 20, 30]);
+        assert.equal(points[1].avg, null);
+        assert.equal(points[2].min[0], 0);
+      }));
+
+    test("aggregates r2 as int16, so a negative temperature is not averaged as 65xxx", { skip }, () =>
+      inRollback(async (store) => {
+        await client.query("INSERT INTO nodes (code) VALUES ('itest-series')");
+        await insertAt("itest-series", "2026-11-10T05:01:00Z", [500, 65436, 1000, 60, 10, 20, 30]);
+        await insertAt("itest-series", "2026-11-10T05:02:00Z", [500, 100, 1000, 60, 10, 20, 30]);
+
+        const [first] = (await store.listSeries("itest-series", RANGE, ADMIN)).points;
+        assert.equal(first.avg[1], 0);
+        assert.equal(first.min[1], -100);
+        assert.equal(first.max[1], 100);
+      }));
+
+    test("an unregistered node is missing", { skip }, () =>
+      inRollback(async (store) => {
+        assert.deepEqual(await store.listSeries("itest-ghost", RANGE, ADMIN), { access: "missing" });
+      }));
+  });
 });

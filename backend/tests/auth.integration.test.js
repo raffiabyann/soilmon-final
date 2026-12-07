@@ -136,6 +136,28 @@ describe("authorisation against PostgreSQL", () => {
         assert.equal((await store.listRecords("itest-b", HISTORY, as("admin"))).records.length, 1);
       }));
 
+    test("series follows the same ownership as the records", { skip }, () =>
+      inRollback(async ({ as }) => {
+        const store = createTelemetryStore(client);
+        const now = Date.now();
+        const range = { from: new Date(now - 3_600_000), to: new Date(now + 3_600_000), bucketSeconds: 3600 };
+        const own = await store.listSeries("itest-a", range, as("viewerA"));
+        assert.equal(own.access, "granted");
+        assert.equal(own.points.reduce((sum, p) => sum + p.count + p.failed, 0), 1);
+        assert.deepEqual(await store.listSeries("itest-b", range, as("viewerA")), { access: "denied" });
+        assert.deepEqual(await store.listSeries("itest-none", range, as("viewerA")), { access: "missing" });
+      }));
+
+    test("second layer: the series query counts nothing once ownership is gone", { skip }, () =>
+      inRollback(async ({ as, users }) => {
+        const store = createTelemetryStore(revokeAfterAccessCheck(users.viewerA.id));
+        const now = Date.now();
+        const range = { from: new Date(now - 3_600_000), to: new Date(now + 3_600_000), bucketSeconds: 3600 };
+        const { access, points } = await store.listSeries("itest-a", range, as("viewerA"));
+        assert.equal(access, "granted");
+        assert.ok(points.every((p) => p.count === 0 && p.failed === 0 && p.avg === null));
+      }));
+
     test("second layer: the records query returns nothing once ownership is gone", { skip }, () =>
       inRollback(async ({ as, users }) => {
         const store = createTelemetryStore(revokeAfterAccessCheck(users.viewerA.id));

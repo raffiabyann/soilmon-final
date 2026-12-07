@@ -16,6 +16,11 @@ const TIMESTAMP =
 
 const TELEMETRY_FIELDS = new Set(["nodeCode", "rawRegisters", "batteryVoltage", "measuredAt", "seq"]);
 const HISTORY_PARAMS = new Set(["limit", "from", "to"]);
+const SERIES_PARAMS = new Set(["from", "to", "bucket"]);
+
+// Bucket widths for GET /nodes/:nodeCode/telemetry/series, in seconds (07 OD-22).
+export const SERIES_BUCKETS = Object.freeze({ "15m": 900, "1h": 3600 });
+export const SERIES_MAX_DAYS = 31;
 
 export function isValidNodeCode(value) {
   return typeof value === "string" && NODE_CODE.test(value);
@@ -160,4 +165,51 @@ export function validateHistoryQuery(query) {
   }
 
   return { value: errors.length > 0 ? null : { limit, from, to }, errors };
+}
+
+// Validates the series query string. from, to and bucket are all required.
+// Returns { value: { from, to, bucket, bucketSeconds }, errors }.
+export function validateSeriesQuery(query) {
+  const errors = [];
+  for (const key of Object.keys(query)) {
+    if (!SERIES_PARAMS.has(key)) errors.push({ field: key, message: "is not a supported parameter" });
+  }
+
+  const single = (name) => {
+    const value = query[name];
+    if (value === undefined) {
+      errors.push({ field: name, message: "is required" });
+      return undefined;
+    }
+    if (typeof value !== "string") {
+      errors.push({ field: name, message: "must be given once" });
+      return undefined;
+    }
+    return value;
+  };
+
+  const bound = (name) => {
+    const raw = single(name);
+    if (raw === undefined) return null;
+    const date = parseTimestamp(raw);
+    if (!date) errors.push({ field: name, message: "must be an RFC 3339 timestamp with a time zone" });
+    return date;
+  };
+  const from = bound("from");
+  const to = bound("to");
+  if (from && to) {
+    if (from >= to) {
+      errors.push({ field: "from", message: "must be earlier than to" });
+    } else if (to - from > SERIES_MAX_DAYS * 24 * 60 * 60 * 1000) {
+      errors.push({ field: "to", message: `must be at most ${SERIES_MAX_DAYS} days after from` });
+    }
+  }
+
+  const bucket = single("bucket");
+  if (bucket !== undefined && !Object.hasOwn(SERIES_BUCKETS, bucket)) {
+    errors.push({ field: "bucket", message: `must be one of ${Object.keys(SERIES_BUCKETS).join(", ")}` });
+  }
+
+  if (errors.length > 0) return { value: null, errors };
+  return { value: { from, to, bucket, bucketSeconds: SERIES_BUCKETS[bucket] }, errors };
 }

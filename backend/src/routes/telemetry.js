@@ -4,6 +4,7 @@ import { requireGranted } from "../auth/access.js";
 import {
   isValidNodeCode,
   validateHistoryQuery,
+  validateSeriesQuery,
   validateTelemetryInput,
 } from "../telemetry/validate.js";
 
@@ -78,6 +79,32 @@ export function createTelemetryRouter(store, { requireAuth, requireDeviceKey }) 
 
     const { records } = requireGranted(await requireStore().listRecords(nodeCode, value, req.user));
     res.json({ data: records });
+  });
+
+  // Aggregated readings per time bucket for charts (07 OD-22), so a 7-day chart does not have to
+  // page through tens of thousands of records.
+  router.get("/nodes/:nodeCode/telemetry/series", requireAuth, async (req, res) => {
+    const { nodeCode } = req.params;
+    if (!isValidNodeCode(nodeCode)) {
+      throw new ApiError(404, "not_found", "Node not found.");
+    }
+
+    const { value, errors } = validateSeriesQuery(req.query);
+    if (errors.length > 0) {
+      throw new ApiError(422, "validation_failed", "The query parameters are not valid.", errors);
+    }
+
+    const { points } = requireGranted(await requireStore().listSeries(nodeCode, value, req.user));
+    res.json({
+      data: {
+        nodeCode,
+        from: value.from.toISOString(),
+        to: value.to.toISOString(),
+        bucket: value.bucket,
+        bucketSeconds: value.bucketSeconds,
+        points,
+      },
+    });
   });
 
   return router;
