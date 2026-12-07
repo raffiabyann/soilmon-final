@@ -41,10 +41,37 @@ export function convertRegister(index: number, raw: number | undefined): number 
 
 /** Angka dengan jumlah desimal tetap, tanpa satuan. null kalau tidak bisa dikonversi. */
 export function formatRegister(index: number, raw: number | undefined): string | null {
-  const value = convertRegister(index, raw);
+  return formatRegisterValue(index, convertRegister(index, raw));
+}
+
+/**
+ * Nilai yang sudah bersatuan (hasil convertRegister atau scaleRegister) dengan desimal register
+ * itu, tanpa satuan. null kalau nilainya null atau register tidak dikenal.
+ */
+export function formatRegisterValue(index: number, value: number | null): string | null {
   const spec = REGISTER_SPECS[index];
-  if (value === null || !spec) return null;
+  if (value === null || !spec || !Number.isFinite(value)) return null;
   // toFixed memberi "-0.0" untuk nilai negatif kecil yang dibulatkan ke nol.
   const text = value.toFixed(spec.decimals);
   return Number(text) === 0 ? (0).toFixed(spec.decimals) : text;
+}
+
+/**
+ * Membagi nilai register yang sudah dibaca sesuai signedness-nya (misalnya rata-rata dari
+ * GET .../telemetry/series, di mana R2 sudah int16) dengan pembaginya. Bukan untuk uint16 mentah:
+ * pakai convertRegister.
+ */
+export function scaleRegister(index: number, value: number | null): number | null {
+  const spec = REGISTER_SPECS[index];
+  if (value === null || !spec || !Number.isFinite(value)) return null;
+  return value / spec.divisor;
+}
+
+/**
+ * Paket gagal baca: kelembapan (R1), suhu (R2), dan pH (R4) sama-sama 0. pH 0,0 tidak mungkin di
+ * tanah, jadi ini tanda sensor tidak terbaca, bukan pengukuran. Seluruh paket dikeluarkan dari
+ * grafik dan agregat (07 OD-18). Backend memakai kondisi yang sama di SQL telemetry/series.
+ */
+export function isSensorReadFailure(rawRegisters: readonly number[]): boolean {
+  return rawRegisters[0] === 0 && rawRegisters[1] === 0 && rawRegisters[3] === 0;
 }

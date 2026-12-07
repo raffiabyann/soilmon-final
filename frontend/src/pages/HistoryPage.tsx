@@ -1,6 +1,12 @@
-import { REGISTER_SPECS, formatRegister, type RegisterSpec } from "@soilmon/shared";
+import {
+  REGISTER_SPECS,
+  formatRegister,
+  isSensorReadFailure,
+  type RegisterSpec,
+} from "@soilmon/shared";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
+import { Badge } from "../components/Badge";
 import { Card } from "../components/Card";
 import { LoadError } from "../components/LoadError";
 import { PageHeader } from "../components/PageHeader";
@@ -288,7 +294,9 @@ function HistoryResults({
             Paket telemetry node {nodeCode}, terbaru di atas.{" "}
             {view === "raw"
               ? "R1 sampai R7 adalah register mentah."
-              : "Nilai sensor memakai mapping yang belum diverifikasi datasheet."}
+              : "Nilai sensor memakai mapping yang belum diverifikasi datasheet."}{" "}
+            Baris bertanda Gagal baca adalah paket dengan kelembapan, suhu, dan pH bernilai 0; paket
+            itu tidak dipakai di grafik.
           </caption>
           <thead>
             <tr className="label-mono [&>th]:bg-canvas [&>th]:px-4 [&>th]:py-3 [&>th]:font-medium">
@@ -311,39 +319,47 @@ function HistoryResults({
             </tr>
           </thead>
           <tbody>
-            {records.map((r) => (
-              <tr
-                key={r.id}
-                className="border-b border-line-soft last:border-0 [&>td]:px-4 [&>td]:py-3"
-              >
-                <td className="sticky left-0 bg-surface font-mono text-xs whitespace-nowrap text-ink">
-                  {formatDateTimeWib(r.receivedAt)}
-                </td>
-                <td className="font-mono text-xs whitespace-nowrap text-ink">
-                  {r.measuredAt === null ? <Missing /> : formatDateTimeWib(r.measuredAt)}
-                </td>
-                <td className="text-right font-mono text-xs tabular-nums text-ink">
-                  {r.batteryVoltage === null ? <Missing /> : r.batteryVoltage.toFixed(2)}
-                </td>
-                {REGISTER_SPECS.map((spec, i) => {
-                  const raw = r.rawRegisters[i];
-                  const shown = view === "raw" ? raw : formatRegister(i, raw);
-                  return (
-                    <td
-                      key={spec.raw}
-                      title={
-                        view === "unit" && raw !== undefined
-                          ? `${spec.raw} mentah: ${raw}`
-                          : undefined
-                      }
-                      className="text-right font-mono text-xs tabular-nums text-ink"
-                    >
-                      {shown === undefined || shown === null ? <Missing /> : shown}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+            {records.map((r) => {
+              const failed = isSensorReadFailure(r.rawRegisters);
+              return (
+                <tr
+                  key={r.id}
+                  className={`border-b border-line-soft last:border-0 [&>td]:px-4 [&>td]:py-3 ${failed ? "[&>td]:text-ink-muted" : ""}`}
+                >
+                  <td className="sticky left-0 bg-surface font-mono text-xs whitespace-nowrap text-ink">
+                    {formatDateTimeWib(r.receivedAt)}
+                    {failed && (
+                      <span className="ml-2 align-middle">
+                        <Badge tone="warning">Gagal baca</Badge>
+                      </span>
+                    )}
+                  </td>
+                  <td className="font-mono text-xs whitespace-nowrap text-ink">
+                    {r.measuredAt === null ? <Missing /> : formatDateTimeWib(r.measuredAt)}
+                  </td>
+                  <td className="text-right font-mono text-xs tabular-nums text-ink">
+                    {r.batteryVoltage === null ? <Missing /> : r.batteryVoltage.toFixed(2)}
+                  </td>
+                  {REGISTER_SPECS.map((spec, i) => {
+                    const raw = r.rawRegisters[i];
+                    const shown = view === "raw" ? raw : formatRegister(i, raw);
+                    return (
+                      <td
+                        key={spec.raw}
+                        title={
+                          view === "unit" && raw !== undefined
+                            ? `${spec.raw} mentah: ${raw}`
+                            : undefined
+                        }
+                        className="text-right font-mono text-xs tabular-nums text-ink"
+                      >
+                        {shown === undefined || shown === null ? <Missing /> : shown}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </Card>

@@ -1,6 +1,13 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { REGISTER_SPECS, convertRegister, formatRegister } from "./registers.ts";
+import {
+  REGISTER_SPECS,
+  convertRegister,
+  formatRegister,
+  formatRegisterValue,
+  isSensorReadFailure,
+  scaleRegister,
+} from "./registers.ts";
 
 const TEMP = 1;
 
@@ -72,5 +79,37 @@ describe("formatRegister", () => {
   test("returns null when the value cannot be converted", () => {
     assert.equal(formatRegister(0, undefined), null);
     assert.equal(formatRegister(9, 1), null);
+  });
+});
+
+describe("scaleRegister and formatRegisterValue", () => {
+  test("divide an already signed value, e.g. a series average", () => {
+    assert.equal(scaleRegister(0, 512.5), 51.25);
+    assert.equal(scaleRegister(TEMP, -100), -10);
+    assert.equal(scaleRegister(2, 1200.4), 1200.4);
+    assert.equal(formatRegisterValue(0, 51.25), "51.3");
+    assert.equal(formatRegisterValue(2, 1200.4), "1200");
+  });
+
+  test("null for null, unknown registers and non-finite values", () => {
+    assert.equal(scaleRegister(0, null), null);
+    assert.equal(scaleRegister(7, 10), null);
+    assert.equal(scaleRegister(0, Number.NaN), null);
+    assert.equal(formatRegisterValue(0, null), null);
+    assert.equal(formatRegisterValue(TEMP, -0.04), "0.0");
+  });
+});
+
+describe("isSensorReadFailure", () => {
+  test("R1, R2 and R4 all zero is a failed read, whatever R3 and R5 to R7 hold", () => {
+    assert.equal(isSensorReadFailure([0, 0, 26, 0, 0, 1, 4]), true);
+    assert.equal(isSensorReadFailure([0, 0, 0, 0, 0, 0, 0]), true);
+  });
+
+  test("any of R1, R2 or R4 non-zero is a reading", () => {
+    assert.equal(isSensorReadFailure([1, 0, 0, 0, 0, 0, 0]), false);
+    assert.equal(isSensorReadFailure([0, 1, 0, 0, 0, 0, 0]), false);
+    assert.equal(isSensorReadFailure([0, 0, 0, 65, 0, 0, 0]), false);
+    assert.equal(isSensorReadFailure([512, 268, 1200, 65, 30, 12, 45]), false);
   });
 });

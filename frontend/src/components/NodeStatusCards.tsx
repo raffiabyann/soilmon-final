@@ -1,12 +1,23 @@
-import { OFFLINE_AFTER_MINUTES, REGISTER_SPECS, formatRegister, isOnline } from "@soilmon/shared";
+import {
+  OFFLINE_AFTER_MINUTES,
+  REGISTER_SPECS,
+  formatRegister,
+  isOnline,
+  isSensorReadFailure,
+} from "@soilmon/shared";
 import { Battery, Clock } from "lucide-react";
-import { describeApiError, fetchNodeTelemetry, type ApiNode } from "../lib/api";
+import {
+  describeApiError,
+  fetchNodeTelemetry,
+  type ApiNode,
+  type TelemetryRecord,
+} from "../lib/api";
+import { PRIMARY_REGISTERS, SECONDARY_REGISTERS } from "../lib/metricGroups";
 import { formatAgo, formatDateTimeWib } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { DASHBOARD_REFRESH_MS, usePolling, type Polled } from "../lib/usePolling";
 import { Badge } from "./Badge";
 import { Card } from "./Card";
-import { CardLabel } from "./CardLabel";
 
 /** Status dari GET /nodes; baterai dan nilai sensor dari paket terakhir (telemetry?limit=1). */
 export function NodeStatusCards({ nodes }: { nodes: Polled<ApiNode[]> }) {
@@ -77,20 +88,13 @@ function NodeCard({
           Belum ada paket dari node ini. Kartu terisi setelah gateway mengirim paket pertama.
         </p>
       ) : (
-        <>
-          <div>
-            <CardLabel>
-              <Clock className="size-3.5" aria-hidden /> Paket terakhir
-            </CardLabel>
-            <p className="mt-1.5 font-mono text-sm text-ink">{formatDateTimeWib(lastReceivedAt)}</p>
-            <p className={`mt-0.5 text-xs ${online ? "text-ink-muted" : "text-danger-ink"}`}>
-              {formatAgo(lastReceivedAt, now)}
-              {!online &&
-                `. Tidak mengirim lebih dari ${OFFLINE_AFTER_MINUTES} menit, nilai di bawah adalah kiriman terakhir.`}
-            </p>
-          </div>
-          <LatestPacket nodeCode={node.code} backendFailing={backendFailing} />
-        </>
+        <LatestPacket
+          nodeCode={node.code}
+          lastReceivedAt={lastReceivedAt}
+          online={online}
+          now={now}
+          backendFailing={backendFailing}
+        />
       )}
     </Card>
   );
@@ -100,13 +104,78 @@ function NodeCard({
  * `backendFailing`: GET /nodes juga gagal, jadi penyebabnya backend dan sudah tampil di Status
  * sistem. Pesan per kartu hanya untuk telemetry satu node yang gagal sementara backend normal.
  */
-function LatestPacket({ nodeCode, backendFailing }: { nodeCode: string; backendFailing: boolean }) {
+function LatestPacket({
+  nodeCode,
+  lastReceivedAt,
+  online,
+  now,
+  backendFailing,
+}: {
+  nodeCode: string;
+  lastReceivedAt: string;
+  online: boolean;
+  now: Date;
+  backendFailing: boolean;
+}) {
   const latest = usePolling(
     (signal) => fetchNodeTelemetry(nodeCode, { limit: 1, signal }),
     nodeCode,
     DASHBOARD_REFRESH_MS,
   );
+  const record = latest.data?.[0];
 
+  return (
+    <>
+      <div className="space-y-1 text-xs text-ink-muted">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5">
+            <Clock className="size-3.5" aria-hidden /> Paket terakhir
+            <span className="font-mono text-ink">{formatDateTimeWib(lastReceivedAt)}</span>
+          </span>
+          <span className={online ? undefined : "text-danger-ink"}>
+            {formatAgo(lastReceivedAt, now)}
+          </span>
+          {record && (
+            <span className="inline-flex items-center gap-1.5">
+              <Battery className="size-3.5" aria-hidden /> Baterai
+              <span className="font-mono text-ink tabular-nums">
+                {record.batteryVoltage === null ? (
+                  <Missing />
+                ) : (
+                  `${record.batteryVoltage.toFixed(2)} V`
+                )}
+              </span>
+            </span>
+          )}
+        </p>
+        {!online && (
+          <p className="text-danger-ink">
+            Tidak mengirim lebih dari {OFFLINE_AFTER_MINUTES} menit, nilai di bawah adalah kiriman
+            terakhir.
+          </p>
+        )}
+      </div>
+      <PacketValues
+        latest={latest}
+        record={record}
+        nodeCode={nodeCode}
+        backendFailing={backendFailing}
+      />
+    </>
+  );
+}
+
+function PacketValues({
+  latest,
+  record,
+  nodeCode,
+  backendFailing,
+}: {
+  latest: Polled<TelemetryRecord[]>;
+  record: TelemetryRecord | undefined;
+  nodeCode: string;
+  backendFailing: boolean;
+}) {
   if (latest.data === null) {
     if (latest.error && backendFailing) {
       return <p className="text-sm text-ink-muted">Paket terakhir belum termuat.</p>;
@@ -131,70 +200,97 @@ function LatestPacket({ nodeCode, backendFailing }: { nodeCode: string; backendF
       </p>
     );
   }
-
-  const record = latest.data[0];
   if (!record) {
     return <p className="text-sm text-ink-muted">Paket terakhir tidak ditemukan.</p>;
   }
+
+  const failed = isSensorReadFailure(record.rawRegisters);
+  const valueOf = (i: number) => (failed ? null : formatRegister(i, record.rawRegisters[i]));
   return (
     <>
-      <div>
-        <CardLabel>
-          <Battery className="size-3.5" aria-hidden /> Baterai
-        </CardLabel>
-        <p className="mt-1.5 text-2xl leading-none font-bold tracking-tight text-ink tabular-nums">
-          {record.batteryVoltage === null ? (
-            <>
-              <span aria-hidden>-</span>
-              <span className="sr-only">tidak ada</span>
-            </>
-          ) : (
-            <>
-              {record.batteryVoltage.toFixed(2)}
-              <span className="ml-1 text-sm font-semibold text-ink-muted">V</span>
-            </>
-          )}
+      {failed && (
+        <p role="status" className="rounded-xl bg-accent-soft px-4 py-2.5 text-sm text-ink">
+          Sensor gagal membaca pada paket ini: kelembapan, suhu, dan pH bernilai 0. Nilainya tidak
+          ditampilkan dan tidak dipakai di grafik.
         </p>
-      </div>
-      <div>
-        <CardLabel>Nilai sensor</CardLabel>
-        <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4">
-          {REGISTER_SPECS.map((spec, i) => {
-            const raw = record.rawRegisters[i];
-            const value = formatRegister(i, raw);
-            return (
-              <div key={spec.raw} className="min-w-0">
-                <dt className="truncate text-[11px] font-semibold text-ink-muted">{spec.label}</dt>
-                <dd className="text-ink tabular-nums">
-                  {value === null ? (
-                    <>
-                      <span aria-hidden>-</span>
-                      <span className="sr-only">tidak ada</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-base font-bold">{value}</span>
-                      {spec.unit && (
-                        <span className="ml-1 text-xs font-semibold text-ink-muted">
-                          {spec.unit}
-                        </span>
-                      )}
-                    </>
-                  )}
-                </dd>
-                <dd className="font-mono text-[11px] text-ink-muted">
-                  {spec.raw} {raw ?? "-"}
-                </dd>
-              </div>
-            );
-          })}
+      )}
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-5">
+        {PRIMARY_REGISTERS.map((i) => (
+          <Reading key={i} index={i} value={valueOf(i)} size="lg" />
+        ))}
+      </dl>
+      <dl className="grid grid-cols-3 gap-x-4 border-t border-line-soft pt-4">
+        {SECONDARY_REGISTERS.map((i) => (
+          <Reading key={i} index={i} value={valueOf(i)} size="sm" />
+        ))}
+      </dl>
+      <details className="text-xs">
+        <summary className="cursor-pointer font-semibold text-ink-soft select-none hover:text-ink pointer-coarse:py-2">
+          Nilai mentah R1 sampai R7
+        </summary>
+        <dl className="mt-2 grid grid-cols-4 gap-x-3 gap-y-2 font-mono sm:grid-cols-7">
+          {REGISTER_SPECS.map((spec, i) => (
+            <div key={spec.raw}>
+              <dt className="text-ink-muted">{spec.raw}</dt>
+              <dd className="text-ink tabular-nums">{record.rawRegisters[i] ?? <Missing />}</dd>
+            </div>
+          ))}
         </dl>
-      </div>
+      </details>
       {latest.error && !backendFailing && (
         <p role="alert" className="text-xs text-danger-ink">
           Gagal memperbarui. Menampilkan paket terakhir yang berhasil dimuat.
         </p>
       )}
+    </>
+  );
+}
+
+/** Satu nilai bersatuan. `lg` untuk metrik utama, `sm` untuk N, P, K. */
+function Reading({
+  index,
+  value,
+  size,
+}: {
+  index: number;
+  value: string | null;
+  size: "lg" | "sm";
+}) {
+  const spec = REGISTER_SPECS[index];
+  if (!spec) return null;
+  return (
+    <div className="min-w-0">
+      <dt className="truncate text-xs font-semibold text-ink-muted">{spec.label}</dt>
+      <dd className="mt-1 leading-none text-ink tabular-nums">
+        {value === null ? (
+          <span className={size === "lg" ? "text-2xl font-bold" : "text-base font-bold"}>
+            <Missing />
+          </span>
+        ) : (
+          <>
+            <span
+              className={
+                size === "lg" ? "text-2xl font-bold tracking-tight" : "text-base font-bold"
+              }
+            >
+              {value}
+            </span>
+            {spec.unit && (
+              <span className="ml-1 text-xs font-semibold text-ink-muted">{spec.unit}</span>
+            )}
+          </>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+/** Nilai kosong: "-" untuk mata, dan teks untuk pembaca layar. */
+function Missing() {
+  return (
+    <>
+      <span aria-hidden>-</span>
+      <span className="sr-only">tidak ada</span>
     </>
   );
 }
