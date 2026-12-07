@@ -4,7 +4,7 @@ import { withBase } from "./basePath";
 /**
  * Klien kecil untuk REST API backend (05 §6–7). Path ditulis "/api/v1/..." lalu diberi sub-path
  * deploy: dev lewat proxy Vite di /api, produksi lewat nginx di /soilmon/api.
- * Nilai register adalah data mentah: arti, signedness, skala, dan satuannya belum diverifikasi,
+ * Nilai register adalah data mentah. Konversi ke satuan hanya di shared/src/registers.ts (07 OD-20),
  * jadi klien ini tidak mengonversinya.
  *
  * Setiap permintaan (kecuali login) membawa Authorization: Bearer. Kalau backend menjawab 401,
@@ -151,6 +151,88 @@ export async function fetchNodeTelemetry(
   );
   if (!isObject(body) || !Array.isArray(body.data) || !body.data.every(isTelemetryRecord)) {
     throw new ApiError(200, "invalid_response", "Respons API tidak sesuai format telemetry.");
+  }
+  return body.data;
+}
+
+/** Lebar bucket yang diterima GET .../telemetry/series. */
+export type SeriesBucket = "15m" | "1h";
+
+/** Satu bucket waktu dari GET .../telemetry/series (05 §7.2). */
+export interface SeriesPoint {
+  /** Awal bucket (ISO 8601 UTC). */
+  bucketStart: string;
+  /** Paket yang dipakai untuk avg, min, dan max. */
+  count: number;
+  /** Paket gagal baca yang tidak dipakai (07 OD-18). */
+  failed: number;
+  /** Tujuh nilai per register dalam satuan register (R2 sudah int16), null kalau count 0. */
+  avg: number[] | null;
+  min: number[] | null;
+  max: number[] | null;
+}
+
+export interface Series {
+  nodeCode: string;
+  from: string;
+  to: string;
+  bucket: SeriesBucket;
+  bucketSeconds: number;
+  points: SeriesPoint[];
+}
+
+function isRegisterValues(value: unknown): value is number[] | null {
+  return (
+    value === null ||
+    (Array.isArray(value) && value.length === 7 && value.every((v) => typeof v === "number"))
+  );
+}
+
+function isSeriesPoint(value: unknown): value is SeriesPoint {
+  return (
+    isObject(value) &&
+    typeof value.bucketStart === "string" &&
+    typeof value.count === "number" &&
+    typeof value.failed === "number" &&
+    isRegisterValues(value.avg) &&
+    isRegisterValues(value.min) &&
+    isRegisterValues(value.max)
+  );
+}
+
+function isSeries(value: unknown): value is Series {
+  return (
+    isObject(value) &&
+    typeof value.nodeCode === "string" &&
+    typeof value.from === "string" &&
+    typeof value.to === "string" &&
+    (value.bucket === "15m" || value.bucket === "1h") &&
+    typeof value.bucketSeconds === "number" &&
+    Array.isArray(value.points) &&
+    value.points.every(isSeriesPoint)
+  );
+}
+
+/**
+ * Bacaan satu node dirata-rata per bucket (GET /api/v1/nodes/{nodeCode}/telemetry/series).
+ * Semua bucket di rentang ikut, juga yang kosong. Rentang paling panjang 31 hari.
+ */
+export async function fetchNodeSeries(
+  nodeCode: string,
+  options: { from: string; to: string; bucket: SeriesBucket; signal?: AbortSignal },
+): Promise<Series> {
+  const params = new URLSearchParams({
+    from: options.from,
+    to: options.to,
+    bucket: options.bucket,
+  });
+  const body = await request(
+    "GET",
+    `/api/v1/nodes/${encodeURIComponent(nodeCode)}/telemetry/series?${params}`,
+    { signal: options.signal },
+  );
+  if (!isObject(body) || !isSeries(body.data)) {
+    throw new ApiError(200, "invalid_response", "Respons API tidak sesuai format seri telemetry.");
   }
   return body.data;
 }

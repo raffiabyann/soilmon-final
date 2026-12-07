@@ -6,20 +6,28 @@ import {
   isSensorReadFailure,
 } from "@soilmon/shared";
 import { Battery, Clock } from "lucide-react";
+import type { ReactNode } from "react";
 import {
   describeApiError,
+  fetchNodeSeries,
   fetchNodeTelemetry,
   type ApiNode,
+  type Series,
   type TelemetryRecord,
 } from "../lib/api";
 import { PRIMARY_REGISTERS, SECONDARY_REGISTERS } from "../lib/metricGroups";
+import { TREND_RANGES, chartRows, lastWindow } from "../lib/series";
 import { formatAgo, formatDateTimeWib } from "../lib/time";
 import { useNow } from "../lib/useNow";
-import { DASHBOARD_REFRESH_MS, usePolling, type Polled } from "../lib/usePolling";
+import { CHART_REFRESH_MS, DASHBOARD_REFRESH_MS, usePolling, type Polled } from "../lib/usePolling";
 import { Badge } from "./Badge";
 import { Card } from "./Card";
+import { Sparkline } from "./Sparkline";
 
-/** Status dari GET /nodes; baterai dan nilai sensor dari paket terakhir (telemetry?limit=1). */
+/**
+ * Status dari GET /nodes; baterai dan nilai sensor dari paket terakhir (telemetry?limit=1);
+ * sparkline dari GET .../telemetry/series 24 jam.
+ */
 export function NodeStatusCards({ nodes }: { nodes: Polled<ApiNode[]> }) {
   const now = useNow(DASHBOARD_REFRESH_MS);
 
@@ -123,6 +131,13 @@ function LatestPacket({
     DASHBOARD_REFRESH_MS,
   );
   const record = latest.data?.[0];
+  // Sparkline 24 jam untuk keempat metrik utama: satu permintaan berisi ketujuh register.
+  const trend = usePolling(
+    (signal) =>
+      fetchNodeSeries(nodeCode, { ...lastWindow(TREND_RANGES["24h"].ms), bucket: "15m", signal }),
+    nodeCode,
+    CHART_REFRESH_MS,
+  );
 
   return (
     <>
@@ -158,6 +173,7 @@ function LatestPacket({
       <PacketValues
         latest={latest}
         record={record}
+        trend={trend.data}
         nodeCode={nodeCode}
         backendFailing={backendFailing}
       />
@@ -168,11 +184,14 @@ function LatestPacket({
 function PacketValues({
   latest,
   record,
+  trend,
   nodeCode,
   backendFailing,
 }: {
   latest: Polled<TelemetryRecord[]>;
   record: TelemetryRecord | undefined;
+  /** null selama sparkline belum termuat atau gagal dimuat; kartu tetap tampil tanpa sparkline. */
+  trend: Series | null;
   nodeCode: string;
   backendFailing: boolean;
 }) {
@@ -206,6 +225,8 @@ function PacketValues({
 
   const failed = isSensorReadFailure(record.rawRegisters);
   const valueOf = (i: number) => (failed ? null : formatRegister(i, record.rawRegisters[i]));
+  // Semua metrik memakai paket yang sama, jadi kalau satu kosong, keempatnya kosong: cukup satu kalimat.
+  const noReadings = trend !== null && trend.points.every((p) => p.avg === null);
   return (
     <>
       {failed && (
@@ -216,9 +237,12 @@ function PacketValues({
       )}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-5">
         {PRIMARY_REGISTERS.map((i) => (
-          <Reading key={i} index={i} value={valueOf(i)} size="lg" />
+          <Reading key={i} index={i} value={valueOf(i)} size="lg">
+            {!noReadings && <Sparkline rows={trend && chartRows(trend, i)} index={i} />}
+          </Reading>
         ))}
       </dl>
+      {noReadings && <p className="text-xs text-ink-muted">Tidak ada bacaan 24 jam terakhir.</p>}
       <dl className="grid grid-cols-3 gap-x-4 border-t border-line-soft pt-4">
         {SECONDARY_REGISTERS.map((i) => (
           <Reading key={i} index={i} value={valueOf(i)} size="sm" />
@@ -251,10 +275,13 @@ function Reading({
   index,
   value,
   size,
+  children,
 }: {
   index: number;
   value: string | null;
   size: "lg" | "sm";
+  /** Sparkline di bawah nilai. */
+  children?: ReactNode;
 }) {
   const spec = REGISTER_SPECS[index];
   if (!spec) return null;
@@ -281,6 +308,7 @@ function Reading({
           </>
         )}
       </dd>
+      {children && <dd className="mt-2">{children}</dd>}
     </div>
   );
 }

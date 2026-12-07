@@ -4,12 +4,13 @@ import { PageHeader } from "../components/PageHeader";
 import { RawRegisterNote } from "../components/RawRegisterNote";
 import { SectionHeader } from "../components/SectionHeader";
 import { SystemStatusCard } from "../components/SystemStatusCard";
+import { TrendSection } from "../components/TrendSection";
 import { fetchNodes } from "../lib/api";
 import { formatClockWib, formatLongDateWib } from "../lib/time";
 import { useNow } from "../lib/useNow";
 import { DASHBOARD_REFRESH_MS, usePolling } from "../lib/usePolling";
 
-/** Semua dari API; register ditampilkan mentah karena belum dikalibrasi. */
+/** Semua dari API. Nilai bersatuan memakai mapping yang belum diverifikasi (RawRegisterNote). */
 export function DashboardPage() {
   const now = useNow(30_000);
   // GET /nodes hanya berisi node yang boleh dibaca pengguna ini; admin mendapat semuanya.
@@ -34,6 +35,8 @@ export function DashboardPage() {
         <RawRegisterNote />
         <NodeStatusCards nodes={nodes} />
       </section>
+
+      <TrendSection nodes={nodes} />
     </div>
   );
 }

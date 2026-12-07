@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 
 export const DASHBOARD_REFRESH_MS = 10_000;
+/** Grafik dan sparkline: bucket terkecil 15 menit, jadi tidak perlu dimuat ulang tiap 10 detik. */
+export const CHART_REFRESH_MS = 5 * 60_000;
 
 export interface Polled<T> {
   /** null sampai permintaan pertama berhasil. Data lama tetap ada kalau refresh berikutnya gagal. */

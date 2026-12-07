@@ -13,15 +13,19 @@ import { PageHeader } from "../components/PageHeader";
 import { RawRegisterNote } from "../components/RawRegisterNote";
 import { Segmented } from "../components/Segmented";
 import { TextField } from "../components/TextField";
+import { TrendChart } from "../components/TrendChart";
 import {
   ApiError,
   describeApiError,
+  fetchNodeSeries,
   fetchNodeTelemetry,
   fetchNodes,
   type ApiNode,
   type TelemetryRecord,
 } from "../lib/api";
-import { formatDateTimeWib, wibInputToIso } from "../lib/time";
+import { CHART_REGISTERS, registerLabel } from "../lib/metricGroups";
+import { SERIES_MAX_MS, bucketFor } from "../lib/series";
+import { DAY_MS, formatDateTimeWib, wibInputToIso } from "../lib/time";
 import { useLoad } from "../lib/useLoad";
 
 /** Paket per permintaan. Batas backend 500; 50 adalah nilai bawaannya. */
@@ -29,6 +33,14 @@ const PAGE_LIMIT = 50;
 const REGISTER_COUNT = REGISTER_SPECS.length;
 
 type ValueView = "unit" | "raw";
+type Display = "table" | "chart";
+
+const DISPLAY_OPTIONS = [
+  { value: "table", label: "Tabel" },
+  { value: "chart", label: "Grafik" },
+] as const;
+
+const METRIC_OPTIONS = CHART_REGISTERS.map((i) => ({ value: String(i), label: registerLabel(i) }));
 
 const VIEW_OPTIONS = [
   { value: "unit", label: "Nilai bersatuan" },
@@ -58,6 +70,8 @@ export function HistoryPage() {
   const [fromText, setFromText] = useState("");
   const [toText, setToText] = useState("");
   const [view, setView] = useState<ValueView>("unit");
+  const [display, setDisplay] = useState<Display>("table");
+  const [metric, setMetric] = useState(String(CHART_REGISTERS[0]));
 
   // GET /nodes hanya berisi node yang boleh dibaca pengguna ini; admin mendapat semuanya.
   const nodes = useLoad(fetchNodes, "nodes");
@@ -74,7 +88,11 @@ export function HistoryPage() {
     <div className="space-y-5">
       <PageHeader
         title="Data History"
-        description="Satu baris = satu paket data dari node, terbaru di atas."
+        description={
+          display === "table"
+            ? "Satu baris = satu paket data dari node, terbaru di atas."
+            : "Rata-rata bacaan per bucket waktu untuk satu metrik."
+        }
       />
 
       {nodes.error ? (
@@ -99,12 +117,29 @@ export function HistoryPage() {
                 onChange={(code) => setParams({ node: code })}
                 options={list.map((n) => ({ value: n.code, label: n.code }))}
               />
-              <Segmented
-                ariaLabel="Tampilan nilai sensor"
-                value={view}
-                onChange={setView}
-                options={VIEW_OPTIONS}
-              />
+              <div className="flex flex-wrap items-center gap-3">
+                <Segmented
+                  ariaLabel="Bentuk tampilan"
+                  value={display}
+                  onChange={setDisplay}
+                  options={DISPLAY_OPTIONS}
+                />
+                {display === "table" ? (
+                  <Segmented
+                    ariaLabel="Tampilan nilai sensor"
+                    value={view}
+                    onChange={setView}
+                    options={VIEW_OPTIONS}
+                  />
+                ) : (
+                  <Segmented
+                    ariaLabel="Pilih metrik"
+                    value={metric}
+                    onChange={setMetric}
+                    options={METRIC_OPTIONS}
+                  />
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-end gap-4">
               <TextField
@@ -121,7 +156,11 @@ export function HistoryPage() {
                 type="datetime-local"
                 value={toText}
                 onChange={(e) => setToText(e.target.value)}
-                hint="Paket pada menit ini tidak ikut."
+                hint={
+                  display === "chart" && !filtered
+                    ? "Tanpa rentang, grafik menampilkan 24 jam terakhir."
+                    : "Paket pada menit ini tidak ikut."
+                }
               />
               <button
                 type="button"
@@ -145,6 +184,14 @@ export function HistoryPage() {
                 Rentang waktu terbalik. Ubah Dari atau Sampai agar riwayat bisa dimuat.
               </p>
             </Card>
+          ) : display === "chart" ? (
+            <HistoryChart
+              key={`${node.code}|${from ?? ""}|${to ?? ""}`}
+              nodeCode={node.code}
+              from={from}
+              to={to}
+              index={Number(metric)}
+            />
           ) : (
             <HistoryResults
               key={`${node.code}|${from ?? ""}|${to ?? ""}`}
@@ -165,6 +212,93 @@ export function HistoryPage() {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Grafik riwayat. Tanpa Dari dan Sampai: 24 jam terakhir. Hanya Sampai: 24 jam sebelum Sampai.
+ * Hanya Dari: dari Dari sampai sekarang. Bucket 15 menit sampai 2 hari, 1 jam di atasnya.
+ * Dipasang ulang (key) tiap node atau rentang berubah, jadi "sekarang" dihitung saat itu.
+ */
+function HistoryChart({
+  nodeCode,
+  from,
+  to,
+  index,
+}: {
+  nodeCode: string;
+  from: string | null;
+  to: string | null;
+  index: number;
+}) {
+  const [now] = useState(() => Date.now());
+  const toMs = to === null ? now : new Date(to).getTime();
+  const fromMs = from === null ? toMs - DAY_MS : new Date(from).getTime();
+
+  if (fromMs >= toMs) {
+    return (
+      <Card>
+        <p role="alert" className="text-sm text-danger-ink">
+          Waktu Dari belum lewat. Pilih waktu sebelum sekarang, atau isi juga waktu Sampai.
+        </p>
+      </Card>
+    );
+  }
+  if (toMs - fromMs > SERIES_MAX_MS) {
+    return (
+      <Card>
+        <p role="alert" className="text-sm text-danger-ink">
+          Grafik paling panjang 31 hari. Persempit rentang Dari dan Sampai, atau pakai Tabel.
+        </p>
+      </Card>
+    );
+  }
+  return (
+    <HistoryChartLoader
+      nodeCode={nodeCode}
+      from={new Date(fromMs).toISOString()}
+      to={new Date(toMs).toISOString()}
+      index={index}
+    />
+  );
+}
+
+function HistoryChartLoader({
+  nodeCode,
+  from,
+  to,
+  index,
+}: {
+  nodeCode: string;
+  from: string;
+  to: string;
+  index: number;
+}) {
+  const bucket = bucketFor(new Date(to).getTime() - new Date(from).getTime());
+  const series = useLoad(
+    (signal) => fetchNodeSeries(nodeCode, { from, to, bucket, signal }),
+    "series",
+  );
+
+  if (series.error) {
+    return <LoadError error={series.error} nodeCode={nodeCode} onRetry={series.reload} />;
+  }
+  if (series.data === null) {
+    return (
+      <Card>
+        <p role="status" className="text-sm text-ink-muted">
+          Memuat grafik {nodeCode}…
+        </p>
+      </Card>
+    );
+  }
+  return (
+    <Card>
+      <p className="mb-4 font-mono text-xs text-ink-muted">
+        {formatDateTimeWib(from)} sampai {formatDateTimeWib(to)}
+      </p>
+      <TrendChart series={series.data} index={index} />
+    </Card>
   );
 }
 
