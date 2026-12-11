@@ -1,10 +1,10 @@
-// Validation for PATCH /nodes/{node}/config. Only types and the database's own limits are
-// checked: domain ranges and the unit of moistureThreshold are TBD (01 FR-14), see
-// migrations/003_create_node_config.sql.
+// Validation for PATCH /nodes/{node}/config. moistureThreshold is soil moisture in percent
+// (07 OD-23): the gateway compares it with its moisture reading and starts the pump below it.
 
 const CONFIG_FIELDS = new Set(["moistureThreshold", "pumpDurationSec"]);
 // Same limit as the gateway's PUMP_MAX_SEC, so a stored value is what the pump will do.
 const PUMP_DURATION_MAX = 300;
+const MOISTURE_MAX_PERCENT = 100;
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,11 +25,13 @@ export function validateConfigPatch(body) {
   const { moistureThreshold, pumpDurationSec } = body;
 
   if (moistureThreshold !== undefined) {
-    // JSON.parse turns numbers such as 1e400 into Infinity, so finiteness is checked explicitly.
-    if (moistureThreshold !== null && !(Number.isFinite(moistureThreshold) && moistureThreshold >= 0)) {
+    if (
+      moistureThreshold !== null &&
+      !(Number.isFinite(moistureThreshold) && moistureThreshold >= 0 && moistureThreshold <= MOISTURE_MAX_PERCENT)
+    ) {
       errors.push({
         field: "moistureThreshold",
-        message: "must be a finite number greater than or equal to 0, or null",
+        message: `must be a number from 0 to ${MOISTURE_MAX_PERCENT} (percent), or null`,
       });
     } else {
       value.moistureThreshold = moistureThreshold;

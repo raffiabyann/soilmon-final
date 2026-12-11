@@ -16,6 +16,13 @@ const DEVICES = {
   [hashApiKey(OTHER_KEY)]: { nodeId: "2", nodeCode: "node-02" },
 };
 
+const GATEWAY_STATUS = {
+  nodeCode: "node-01",
+  lastPollAt: "2026-12-11T01:00:00.000Z",
+  lastTelemetryAt: null,
+  serverTime: "2026-12-11T01:00:05.000Z",
+};
+
 let calls = [];
 const irrigationStore = {
   async createCommand(command) {
@@ -33,6 +40,9 @@ const irrigationStore = {
   async reportStatus(id, report, device) {
     calls.push(["report", id, device.nodeCode]);
     return { id, ...report };
+  },
+  async gatewayStatus() {
+    return GATEWAY_STATUS;
   },
 };
 
@@ -88,6 +98,11 @@ describe("irrigation routes", () => {
     assert.equal(listed.status, 403);
     assert.deepEqual(calls, []);
     assert.equal((await request("GET", "/irrigation", bearer("admin"))).status, 200);
+  });
+
+  test("the command list says when the gateway was last seen", async () => {
+    const res = await request("GET", "/irrigation", bearer("admin"));
+    assert.deepEqual(await res.json(), { data: [], gateway: GATEWAY_STATUS });
   });
 
   test("the node-02 key cannot take or report a command", async () => {

@@ -67,6 +67,16 @@ const REPORT_STATUS = `
       OR ($2::text IN ('done', 'rejected') AND status IN ('sent', 'running')))
   RETURNING ${COLUMNS}`;
 
+const MARK_GATEWAY_SEEN = "UPDATE nodes SET irrigation_seen_at = now() WHERE id = $1::bigint";
+
+const GATEWAY_STATUS = `
+  SELECT n.irrigation_seen_at,
+         (SELECT t.received_at FROM telemetry_records t
+          WHERE t.node_id = n.id ORDER BY t.received_at DESC LIMIT 1) AS last_telemetry_at,
+         now() AS server_time
+  FROM nodes n
+  WHERE n.code = $1::text`;
+
 function iso(value) {
   return value ? value.toISOString() : null;
 }
@@ -112,6 +122,7 @@ export function createIrrigationStore(db) {
 
     // Returns { id, relay, durationSec } or null when nothing is pending.
     async takeNext(device) {
+      await query(MARK_GATEWAY_SEEN, [device.nodeId]);
       await expireStale();
       const { rows } = await query(TAKE_NEXT, [device.nodeId]);
       if (rows.length === 0) return null;
@@ -122,8 +133,22 @@ export function createIrrigationStore(db) {
     // Returns the updated command, or null when the id is unknown, was taken by another node, or
     // the transition is not allowed.
     async reportStatus(id, { status, actualSec, message }, device) {
+      await query(MARK_GATEWAY_SEEN, [device.nodeId]);
       const { rows } = await query(REPORT_STATUS, [id, status, actualSec, message, device.nodeId]);
       return rows.length > 0 ? toCommand(rows[0]) : null;
+    },
+
+    // When the gateway was last heard from. serverTime lets the web app measure the age without
+    // trusting the browser's clock. Every time is null while the gateway node is not registered.
+    async gatewayStatus() {
+      const { rows } = await query(GATEWAY_STATUS, [GATEWAY_NODE_CODE]);
+      const row = rows[0];
+      return {
+        nodeCode: GATEWAY_NODE_CODE,
+        lastPollAt: iso(row?.irrigation_seen_at ?? null),
+        lastTelemetryAt: iso(row?.last_telemetry_at ?? null),
+        serverTime: row ? iso(row.server_time) : new Date().toISOString(),
+      };
     },
   };
 }

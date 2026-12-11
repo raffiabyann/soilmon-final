@@ -66,6 +66,29 @@ describe("irrigation store against PostgreSQL", () => {
       assert.equal(await store.reportStatus(command.id, done, gateway), null);
     }));
 
+  test("polling and reporting record when the gateway was seen", { skip }, () =>
+    inRollback(async (store, { admin, gateway }) => {
+      await client.query("UPDATE nodes SET irrigation_seen_at = NULL WHERE code = 'node-01'");
+      await client.query("DELETE FROM telemetry_records");
+      const before = await store.gatewayStatus();
+      assert.equal(before.lastPollAt, null);
+      assert.equal(before.lastTelemetryAt, null);
+
+      assert.equal(await store.takeNext(gateway), null);
+      assert.notEqual((await store.gatewayStatus()).lastPollAt, null);
+
+      await client.query("UPDATE nodes SET irrigation_seen_at = NULL WHERE code = 'node-01'");
+      const { command } = await store.createCommand({ relay: 1, durationSec: 5 }, admin);
+      await store.reportStatus(command.id, { status: "done", actualSec: 5, message: null }, gateway);
+      assert.notEqual((await store.gatewayStatus()).lastPollAt, null);
+
+      await client.query(
+        "INSERT INTO telemetry_records (node_id, r1, r2, r3, r4, r5, r6, r7) VALUES ($1, 1, 2, 3, 4, 5, 6, 7)",
+        [gateway.nodeId],
+      );
+      assert.notEqual((await store.gatewayStatus()).lastTelemetryAt, null);
+    }));
+
   test("a second command is a conflict until the first expires", { skip }, () =>
     inRollback(async (store, { admin, gateway }) => {
       const { command: first } = await store.createCommand({ relay: 1, durationSec: 5 }, admin);

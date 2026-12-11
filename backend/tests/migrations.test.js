@@ -101,6 +101,7 @@ describe("loadMigrations", () => {
         "004_split_raw_registers.sql",
         "005_add_telemetry_seq.sql",
         "006_create_irrigation_commands.sql",
+        "007_add_node_name_and_gateway_seen.sql",
       ],
     );
   });

@@ -7,7 +7,7 @@ import { DURATION_MAX_SEC, GATEWAY_NODE_CODE, RELAY_MAX, RELAY_MIN } from "../ir
 // perintah: gateway polling /device/irrigation/next beberapa detik sekali.
 //
 //   POST /irrigation                         admin   {"relay":1,"durationSec":10}
-//   GET  /irrigation?limit=20                admin   riwayat, terbaru dulu
+//   GET  /irrigation?limit=20                admin   riwayat terbaru dulu + kapan gateway terlihat
 //   GET  /device/irrigation/next             gateway 200 {"data":{id,relay,durationSec}} | 204
 //   POST /device/irrigation/:id/status       gateway {"status":"running|done|rejected","actualSec":n,"message":"..."}
 export function createIrrigationRouter(store, { requireAuth, requireAdmin, requireDeviceKey }) {
@@ -62,7 +62,8 @@ export function createIrrigationRouter(store, { requireAuth, requireAdmin, requi
         { field: "limit", message: "must be an integer from 1 to 100" },
       ]);
     }
-    res.json({ data: await requireStore().listCommands(limit) });
+    const data = await requireStore().listCommands(limit);
+    res.json({ data, gateway: await requireStore().gatewayStatus() });
   });
 
   router.get("/device/irrigation/next", requireDeviceKey, requireGateway, async (req, res) => {

@@ -57,7 +57,7 @@ describe("auth store", () => {
 
 describe("node config store", () => {
   const ROW = {
-    moisture_threshold: 412.5,
+    moisture_threshold: 41.25,
     pump_duration_sec: 30,
     updated_by: "3",
     updated_at: new Date("2026-11-05T00:00:00Z"),
@@ -75,7 +75,7 @@ describe("node config store", () => {
       access: "granted",
       config: {
         nodeCode: HOSTILE,
-        moistureThreshold: 412.5,
+        moistureThreshold: 41.25,
         pumpDurationSec: 30,
         updatedBy: "3",
         updatedAt: "2026-11-05T00:00:00.000Z",
@@ -188,7 +188,13 @@ describe("validateConfigPatch", () => {
     assert.deepEqual(validateConfigPatch({}).errors.map((e) => e.field), ["body"]);
   });
 
-  for (const moistureThreshold of [-1, "400", Infinity, NaN, true]) {
+  test("accepts the whole percent range", () => {
+    for (const moistureThreshold of [0, 41.25, 100]) {
+      assert.deepEqual(validateConfigPatch({ moistureThreshold }).errors, []);
+    }
+  });
+
+  for (const moistureThreshold of [-1, 100.1, 412.5, "40", Infinity, NaN, true]) {
     test(`rejects moistureThreshold ${String(moistureThreshold)}`, () => {
       assert.deepEqual(validateConfigPatch({ moistureThreshold }).errors.map((e) => e.field), [
         "moistureThreshold",

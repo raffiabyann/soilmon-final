@@ -55,7 +55,7 @@ function config(nodeCode, values = {}) {
 
 const DEVICE_CONFIG_VALUES = {
   "node-01": {
-    moistureThreshold: 412.5,
+    moistureThreshold: 41.25,
     pumpDurationSec: 30,
     updatedBy: "3",
     updatedAt: "2026-11-05T00:00:00.000Z",
@@ -329,15 +329,15 @@ describe("auth routes", () => {
     test("admin PATCHes a config: 200 with the stored values", async () => {
       const res = await request("PATCH", "/api/v1/nodes/node-02/config", {
         token: tokens.admin,
-        body: { moistureThreshold: 412.5, pumpDurationSec: 30 },
+        body: { moistureThreshold: 41.25, pumpDurationSec: 30 },
       });
       assert.equal(res.status, 200);
       const { data } = await res.json();
-      assert.equal(data.moistureThreshold, 412.5);
+      assert.equal(data.moistureThreshold, 41.25);
       assert.equal(data.pumpDurationSec, 30);
       assert.equal(data.updatedBy, "3");
       assert.deepEqual(stores.calls, [
-        ["updateConfig", "node-02", { moistureThreshold: 412.5, pumpDurationSec: 30 }, { id: "3", role: "admin" }],
+        ["updateConfig", "node-02", { moistureThreshold: 41.25, pumpDurationSec: 30 }, { id: "3", role: "admin" }],
       ]);
     });
 

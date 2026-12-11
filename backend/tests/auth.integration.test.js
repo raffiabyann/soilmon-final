@@ -187,9 +187,9 @@ describe("authorisation against PostgreSQL", () => {
     test("an admin's partial updates create the row and keep the other field", { skip }, () =>
       inRollback(async ({ as, users }) => {
         const store = createNodeConfigStore(client);
-        await store.updateConfig("itest-a", { moistureThreshold: 400 }, as("admin"));
+        await store.updateConfig("itest-a", { moistureThreshold: 40 }, as("admin"));
         const { config } = await store.updateConfig("itest-a", { pumpDurationSec: 30 }, as("admin"));
-        assert.equal(config.moistureThreshold, 400);
+        assert.equal(config.moistureThreshold, 40);
         assert.equal(config.pumpDurationSec, 30);
         assert.equal(config.updatedBy, users.admin.id);
         const read = await store.getConfig("itest-a", as("viewerA"));

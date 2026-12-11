@@ -1220,7 +1220,7 @@
             "description": "Hanya admin yang boleh mengubah. MENULIS ke database.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"moistureThreshold\": 400,\n  \"pumpDurationSec\": 30\n}",
+              "raw": "{\n  \"moistureThreshold\": 40,\n  \"pumpDurationSec\": 30\n}",
               "options": {
                 "raw": {
                   "language": "json"
