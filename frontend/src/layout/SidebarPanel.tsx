@@ -1,10 +1,11 @@
 import { PanelLeft, Sprout } from "lucide-react";
 import { NavLink, useLocation } from "react-router";
-import { NAV_ITEMS, isNavActive } from "./navItems";
+import { isNavActive, useNavItems } from "./navItems";
 
 /** Sidebar terbuka (Figma: "Sidebar (terbuka)"), lebar 248 px: nama produk dan menu. */
 export function SidebarPanel({ onClose }: { onClose: () => void }) {
   const { pathname } = useLocation();
+  const navItems = useNavItems();
 
   return (
     <aside className="sticky top-3 flex h-[calc(100vh-1.5rem)] w-[248px] shrink-0 flex-col rounded-[20px] border border-line bg-surface px-3 py-4 md:top-5 md:h-[calc(100vh-2.5rem)]">
@@ -27,7 +28,7 @@ export function SidebarPanel({ onClose }: { onClose: () => void }) {
       </div>
 
       <nav className="flex flex-col gap-0.5" aria-label="Menu utama">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const active = isNavActive(item.path, pathname);
           return (
             <NavLink

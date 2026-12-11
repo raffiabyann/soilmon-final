@@ -17,6 +17,7 @@ import {
   type NodeConfigChanges,
 } from "../lib/api";
 import { useAuthState } from "../lib/auth";
+import { GATEWAY_NODE_CODE, MOISTURE_MAX_PERCENT, PUMP_MAX_SEC } from "../lib/pump";
 import { formatDateTimeWib } from "../lib/time";
 import { useLoad } from "../lib/useLoad";
 
@@ -42,7 +43,7 @@ export function SettingsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Settings"
-        description="Konfigurasi per node. Nilai ini baru disimpan; belum ada logika pompa yang membacanya."
+        description={`Siram otomatis: gateway membaca ambang dan durasi ${GATEWAY_NODE_CODE}, lalu menyalakan pompa relay 1 saat kelembapan di bawah ambang, dengan jeda minimal 30 menit antar siram.`}
       />
 
       {nodes.error ? (
@@ -100,13 +101,38 @@ function parseField(text: string): number | null | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
+type FieldErrors = { moisture?: string; pump?: string };
+
+function checkFields(
+  moisture: number | null | undefined,
+  pump: number | null | undefined,
+): FieldErrors {
+  const errors: FieldErrors = {};
+  if (
+    moisture === undefined ||
+    (moisture !== null && (moisture < 0 || moisture > MOISTURE_MAX_PERCENT))
+  ) {
+    errors.moisture = `Isi angka 0 sampai ${MOISTURE_MAX_PERCENT}.`;
+  }
+  if (
+    pump === undefined ||
+    (pump !== null && (!Number.isInteger(pump) || pump < 1 || pump > PUMP_MAX_SEC))
+  ) {
+    errors.pump = `Isi bilangan bulat 1 sampai ${PUMP_MAX_SEC}.`;
+  }
+  return errors;
+}
+
 type Feedback = { kind: "saved" } | { kind: "unchanged" } | { kind: "error"; error: ApiError };
 
 function ConfigForm({ initial, canEdit }: { initial: NodeConfig; canEdit: boolean }) {
   const [saved, setSaved] = useState(initial);
   const [moisture, setMoisture] = useState(toText(initial.moistureThreshold));
   const [pump, setPump] = useState(toText(initial.pumpDurationSec));
-  const [fieldErrors, setFieldErrors] = useState<{ moisture?: string; pump?: string }>({});
+  // Nilai tersimpan yang di luar batas langsung ditandai, karena gateway tetap memakainya.
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>(() =>
+    checkFields(initial.moistureThreshold, initial.pumpDurationSec),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
@@ -117,11 +143,10 @@ function ConfigForm({ initial, canEdit }: { initial: NodeConfig; canEdit: boolea
 
     const moistureValue = parseField(moisture);
     const pumpValue = parseField(pump);
-    const errors: { moisture?: string; pump?: string } = {};
-    if (moistureValue === undefined) errors.moisture = "Isi dengan angka.";
-    if (pumpValue === undefined) errors.pump = "Isi dengan angka.";
+    const errors = checkFields(moistureValue, pumpValue);
     setFieldErrors(errors);
     if (moistureValue === undefined || pumpValue === undefined) return;
+    if (errors.moisture || errors.pump) return;
 
     // Hanya field yang berubah yang dikirim; null mengosongkan nilai di backend.
     const changes: NodeConfigChanges = {};
@@ -162,18 +187,26 @@ function ConfigForm({ initial, canEdit }: { initial: NodeConfig; canEdit: boolea
           </p>
         </div>
 
+        {saved.nodeCode !== GATEWAY_NODE_CODE && (
+          <p role="note" className="rounded-xl bg-accent-soft px-4 py-2.5 text-sm text-ink">
+            Gateway hanya membaca konfigurasi {GATEWAY_NODE_CODE}. Nilai untuk node ini disimpan,
+            tetapi tidak menjalankan pompa.
+          </p>
+        )}
+
         <div className="grid gap-5 sm:grid-cols-2">
           <TextField
-            label="Ambang kelembapan"
+            label="Ambang kelembapan (%)"
             type="number"
             inputMode="decimal"
             step="any"
             min={0}
+            max={MOISTURE_MAX_PERCENT}
             value={moisture}
             onChange={(e) => setMoisture(e.target.value)}
             disabled={!canEdit || submitting}
             error={fieldErrors.moisture}
-            hint="Satuan belum ditetapkan. Kosongkan untuk menghapus nilai."
+            hint={`0 sampai ${MOISTURE_MAX_PERCENT} persen. Kosongkan untuk mematikan siram otomatis.`}
           />
           <TextField
             label="Durasi pompa (detik)"
@@ -181,11 +214,12 @@ function ConfigForm({ initial, canEdit }: { initial: NodeConfig; canEdit: boolea
             inputMode="numeric"
             step={1}
             min={1}
+            max={PUMP_MAX_SEC}
             value={pump}
             onChange={(e) => setPump(e.target.value)}
             disabled={!canEdit || submitting}
             error={fieldErrors.pump}
-            hint="Bilangan bulat, minimal 1. Kosongkan untuk menghapus nilai."
+            hint={`1 sampai ${PUMP_MAX_SEC} detik. Kosongkan untuk mematikan siram otomatis.`}
           />
         </div>
 

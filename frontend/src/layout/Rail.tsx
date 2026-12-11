@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { PanelLeft, Sprout } from "lucide-react";
 import { NavLink, useLocation } from "react-router";
-import { NAV_ITEMS, isNavActive } from "./navItems";
+import { isNavActive, useNavItems } from "./navItems";
 
 /**
  * Sidebar tertutup (Figma: "Rail"): ikon saja, lebar 84 px.
@@ -9,6 +9,7 @@ import { NAV_ITEMS, isNavActive } from "./navItems";
  */
 export function Rail({ onOpen }: { onOpen: () => void }) {
   const { pathname } = useLocation();
+  const navItems = useNavItems();
 
   return (
     <aside className="sticky top-3 flex h-[calc(100vh-1.5rem)] w-[84px] shrink-0 flex-col items-center gap-2 rounded-[20px] border border-line bg-surface py-4 md:top-5 md:h-[calc(100vh-2.5rem)]">
@@ -21,7 +22,7 @@ export function Rail({ onOpen }: { onOpen: () => void }) {
       <div className="my-1 h-px w-8 bg-line" />
 
       <nav className="flex flex-col gap-2" aria-label="Menu utama">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const active = isNavActive(item.path, pathname);
           return (
             <NavLink

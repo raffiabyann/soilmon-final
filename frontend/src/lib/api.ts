@@ -336,6 +336,92 @@ export async function patchNodeConfig(
   return readNodeConfig(await request("PATCH", path, { body: changes }));
 }
 
+export type IrrigationStatus = "pending" | "sent" | "running" | "done" | "expired" | "rejected";
+
+const IRRIGATION_STATUSES: readonly string[] = [
+  "pending",
+  "sent",
+  "running",
+  "done",
+  "expired",
+  "rejected",
+];
+
+/** Satu perintah siram (GET/POST /api/v1/irrigation, 05 §17). */
+export interface IrrigationCommand {
+  id: string;
+  relay: number;
+  durationSec: number;
+  status: IrrigationStatus;
+  actualSec: number | null;
+  message: string | null;
+  createdAt: string;
+}
+
+/** Kapan gateway terakhir terlihat. serverTime adalah jam server saat jawaban dibuat. */
+export interface GatewayStatus {
+  nodeCode: string;
+  lastPollAt: string | null;
+  lastTelemetryAt: string | null;
+  serverTime: string;
+}
+
+export function isActiveCommand(command: IrrigationCommand): boolean {
+  return ["pending", "sent", "running"].includes(command.status);
+}
+
+function isIrrigationCommand(value: unknown): value is IrrigationCommand {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    typeof value.relay === "number" &&
+    typeof value.durationSec === "number" &&
+    typeof value.status === "string" &&
+    IRRIGATION_STATUSES.includes(value.status) &&
+    (value.actualSec === null || typeof value.actualSec === "number") &&
+    (value.message === null || typeof value.message === "string") &&
+    typeof value.createdAt === "string"
+  );
+}
+
+function isGatewayStatus(value: unknown): value is GatewayStatus {
+  return (
+    isObject(value) &&
+    typeof value.nodeCode === "string" &&
+    (value.lastPollAt === null || typeof value.lastPollAt === "string") &&
+    (value.lastTelemetryAt === null || typeof value.lastTelemetryAt === "string") &&
+    typeof value.serverTime === "string"
+  );
+}
+
+/** Perintah terbaru dulu, beserta keadaan gateway. Hanya admin. */
+export async function fetchIrrigation(
+  signal?: AbortSignal,
+): Promise<{ commands: IrrigationCommand[]; gateway: GatewayStatus }> {
+  const body = await request("GET", "/api/v1/irrigation?limit=20", { signal });
+  if (
+    !isObject(body) ||
+    !Array.isArray(body.data) ||
+    !body.data.every(isIrrigationCommand) ||
+    !isGatewayStatus(body.gateway)
+  ) {
+    throw new ApiError(200, "invalid_response", "Respons API tidak sesuai format irigasi.");
+  }
+  return { commands: body.data, gateway: body.gateway };
+}
+
+/** Buat perintah siram. 409 kalau masih ada perintah aktif. */
+export async function createIrrigationCommand(command: {
+  relay: number;
+  durationSec: number;
+}): Promise<IrrigationCommand> {
+  const body = await request("POST", "/api/v1/irrigation", { body: command });
+  if (!isObject(body) || !isIrrigationCommand(body.data)) {
+    throw new ApiError(200, "invalid_response", "Respons API tidak sesuai format irigasi.");
+  }
+  return body.data;
+}
+
 /** Rincian per field dari error.details, satu string per field (kosong kalau tidak ada). */
 export function describeErrorDetails(error: ApiError): string[] {
   return error.details.map((d) => `${d.field}: ${d.message}`);
