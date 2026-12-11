@@ -3,6 +3,7 @@ import { healthRouter } from "./routes/health.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createTelemetryRouter } from "./routes/telemetry.js";
 import { createNodeConfigRouter } from "./routes/nodeConfig.js";
+import { createIrrigationRouter } from "./routes/irrigation.js";
 import { createAuthMiddleware } from "./middleware/auth.js";
 import { errorHandler, notFoundHandler } from "./middleware/errors.js";
 
@@ -14,6 +15,7 @@ export function createApp({
   telemetryStore = null,
   authStore = null,
   nodeConfigStore = null,
+  irrigationStore = null,
   jwtSecret = null,
 } = {}) {
   const app = express();
@@ -27,6 +29,7 @@ export function createApp({
   app.use("/api/v1", createAuthRouter({ authStore, jwtSecret }));
   app.use("/api/v1", createTelemetryRouter(telemetryStore, auth));
   app.use("/api/v1", createNodeConfigRouter(nodeConfigStore, auth));
+  app.use("/api/v1", createIrrigationRouter(irrigationStore, auth));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

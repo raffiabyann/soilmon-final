@@ -3,8 +3,8 @@
 // migrations/003_create_node_config.sql.
 
 const CONFIG_FIELDS = new Set(["moistureThreshold", "pumpDurationSec"]);
-// Upper bound of the PostgreSQL integer column, so a large value is a 422 and not a 500.
-const PUMP_DURATION_MAX = 2147483647;
+// Same limit as the gateway's PUMP_MAX_SEC, so a stored value is what the pump will do.
+const PUMP_DURATION_MAX = 300;
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);

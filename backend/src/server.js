@@ -4,6 +4,7 @@ import { closePool, getPool } from "./db/pool.js";
 import { createTelemetryStore } from "./telemetry/store.js";
 import { createAuthStore } from "./auth/store.js";
 import { createNodeConfigStore } from "./nodeConfig/store.js";
+import { createIrrigationStore } from "./irrigation/store.js";
 
 let config;
 try {
@@ -23,6 +24,7 @@ if (config.databaseUrl) {
     telemetryStore: createTelemetryStore(pool),
     authStore: createAuthStore(pool),
     nodeConfigStore: createNodeConfigStore(pool),
+    irrigationStore: createIrrigationStore(pool),
   };
 } else {
   console.warn("DATABASE_URL is not set; endpoints that need the database will respond 503.");
